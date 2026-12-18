@@ -54,7 +54,7 @@ class SingularityEnvironment:
                     check=True,
                     capture_output=True,
                 )
-                break
+                return sandbox_dir
             except subprocess.CalledProcessError as e:
                 shutil.rmtree(sandbox_dir, ignore_errors=True)
                 self.logger.error(
@@ -62,7 +62,7 @@ class SingularityEnvironment:
                 )
                 if attempt == max_retries - 1:
                     raise
-        return sandbox_dir
+        raise ValueError("sandbox_build_retries must be positive")
 
     def get_template_vars(self, **kwargs) -> dict[str, Any]:
         return recursive_merge(self.config.model_dump(), kwargs)
@@ -132,7 +132,8 @@ class SingularityEnvironment:
             )
 
     def cleanup(self):
-        shutil.rmtree(self.sandbox_dir, ignore_errors=True)
+        if hasattr(self, "sandbox_dir"):
+            shutil.rmtree(self.sandbox_dir, ignore_errors=True)
 
     def __del__(self):
         """Cleanup sandbox when object is destroyed."""

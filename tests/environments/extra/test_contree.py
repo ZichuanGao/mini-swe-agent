@@ -33,21 +33,22 @@ def _make_env(**kwargs) -> ContreeEnvironment:
 
 
 def _setup_session(env: ContreeEnvironment, stdout: str = "", stderr: str = "", exit_code: int = 0):
+    assert isinstance(env.session, MagicMock)
     env.session.stdout = stdout
     env.session.stderr = stderr
     env.session.exit_code = exit_code
-    env.session.run.return_value = env.session
+    return env.session
 
 
 def test_execute_passes_correct_args_to_sdk():
     """Test that execute() passes correct shell, cwd, timeout, disposable, and env to session.run()."""
     env = _make_env(cwd="/workspace", timeout=42)
-    _setup_session(env, stdout="hello\n", exit_code=0)
+    session = _setup_session(env, stdout="hello\n", exit_code=0)
 
     result = env.execute({"command": "echo hello"})
 
-    env.session.run.assert_called_once()
-    call_kwargs = env.session.run.call_args.kwargs
+    session.run.assert_called_once()
+    call_kwargs = session.run.call_args.kwargs
     assert call_kwargs["shell"] == f"bash -c {shlex.quote('echo hello')}"
     assert call_kwargs["cwd"] == "/workspace"
     assert call_kwargs["timeout"] == 42
@@ -72,7 +73,7 @@ def test_execute_combines_stdout_and_stderr():
 def test_execute_exception():
     """Test that SDK exceptions are captured and returned as error output."""
     env = _make_env()
-    env.session.run.side_effect = RuntimeError("connection lost")
+    _setup_session(env).run.side_effect = RuntimeError("connection lost")
 
     result = env.execute({"command": "echo hello"})
 
@@ -110,50 +111,50 @@ def test_execute_no_submit_on_nonzero_returncode():
 def test_execute_cwd_parameter_overrides_config():
     """Test that the cwd parameter in execute() overrides the config cwd."""
     env = _make_env(cwd="/workspace")
-    _setup_session(env)
+    session = _setup_session(env)
 
     env.execute({"command": "pwd"}, cwd="/tmp")
 
-    assert env.session.run.call_args.kwargs["cwd"] == "/tmp"
+    assert session.run.call_args.kwargs["cwd"] == "/tmp"
 
 
 def test_execute_env_passed_to_sdk():
     """Test that env variables from config are passed to session.run()."""
     env = _make_env(env={"MY_VAR": "my_value"})
-    _setup_session(env)
+    session = _setup_session(env)
 
     env.execute({"command": "echo $MY_VAR"})
 
-    assert env.session.run.call_args.kwargs["env"] == {"MY_VAR": "my_value"}
+    assert session.run.call_args.kwargs["env"] == {"MY_VAR": "my_value"}
 
 
 def test_execute_forward_env_passed_to_sdk():
     """Test that forwarded env variables from the host are passed to session.run()."""
     env = _make_env(forward_env=["HOST_VAR"])
-    _setup_session(env)
+    session = _setup_session(env)
 
     with patch.dict(os.environ, {"HOST_VAR": "host_value"}):
         env.execute({"command": "echo $HOST_VAR"})
 
-    assert env.session.run.call_args.kwargs["env"] == {"HOST_VAR": "host_value"}
+    assert session.run.call_args.kwargs["env"] == {"HOST_VAR": "host_value"}
 
 
 def test_execute_forward_env_missing_var_passes_none():
     """Test that missing host env variables result in env=None passed to session.run()."""
     env = _make_env(forward_env=["NONEXISTENT_VAR"])
-    _setup_session(env)
+    session = _setup_session(env)
 
     env.execute({"command": "echo $NONEXISTENT_VAR"})
 
-    assert env.session.run.call_args.kwargs["env"] is None
+    assert session.run.call_args.kwargs["env"] is None
 
 
 def test_execute_env_overrides_forward_env():
     """Test that explicitly set env variables take precedence over forwarded host variables."""
     env = _make_env(env={"CONFLICT": "from_config"}, forward_env=["CONFLICT"])
-    _setup_session(env)
+    session = _setup_session(env)
 
     with patch.dict(os.environ, {"CONFLICT": "from_host"}):
         env.execute({"command": "echo $CONFLICT"})
 
-    assert env.session.run.call_args.kwargs["env"]["CONFLICT"] == "from_config"
+    assert session.run.call_args.kwargs["env"]["CONFLICT"] == "from_config"

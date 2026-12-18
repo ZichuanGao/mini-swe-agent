@@ -31,7 +31,7 @@ def _set_cache_control(entry: dict) -> None:
         return
 
     if not isinstance(entry["content"], list):
-        entry["content"] = [  # type: ignore
+        entry["content"] = [
             {
                 "type": "text",
                 "text": _get_content_text(entry),

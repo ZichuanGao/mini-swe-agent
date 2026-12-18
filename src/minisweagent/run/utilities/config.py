@@ -23,7 +23,7 @@ def _reload_config():
 
 
 app = Typer(
-    help=__doc__.format(global_config_file=global_config_file),  # type: ignore
+    help=(__doc__ or "").format(global_config_file=global_config_file),
     no_args_is_help=True,
     rich_markup_mode="rich",
     add_completion=False,

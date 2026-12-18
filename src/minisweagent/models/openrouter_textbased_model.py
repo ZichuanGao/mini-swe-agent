@@ -1,14 +1,8 @@
-import json
 import logging
 
-import requests
-
 from minisweagent.models.openrouter_model import (
-    OpenRouterAPIError,
-    OpenRouterAuthenticationError,
     OpenRouterModel,
     OpenRouterModelConfig,
-    OpenRouterRateLimitError,
 )
 from minisweagent.models.utils.actions_text import format_observation_messages, parse_regex_actions
 
@@ -30,32 +24,13 @@ class OpenRouterTextbasedModel(OpenRouterModel):
         self.config = OpenRouterTextbasedModelConfig(**kwargs)
 
     def _query(self, messages: list[dict[str, str]], **kwargs):
-        headers = {
-            "Authorization": f"Bearer {self._api_key}",
-            "Content-Type": "application/json",
-        }
-
         payload = {
             "model": self.config.model_name,
             "messages": messages,
             "usage": {"include": True},
             **(self.config.model_kwargs | kwargs),
         }
-
-        try:
-            response = requests.post(self._api_url, headers=headers, data=json.dumps(payload), timeout=60)
-            response.raise_for_status()
-            return response.json()
-        except requests.exceptions.HTTPError as e:
-            if response.status_code == 401:
-                error_msg = "Authentication failed. You can permanently set your API key with `mini-extra config set OPENROUTER_API_KEY YOUR_KEY`."
-                raise OpenRouterAuthenticationError(error_msg) from e
-            elif response.status_code == 429:
-                raise OpenRouterRateLimitError("Rate limit exceeded") from e
-            else:
-                raise OpenRouterAPIError(f"HTTP {response.status_code}: {response.text}") from e
-        except requests.exceptions.RequestException as e:
-            raise OpenRouterAPIError(f"Request failed: {e}") from e
+        return self._post(payload)
 
     def _parse_actions(self, response: dict) -> list[dict]:
         """Parse actions from the model response. Raises FormatError if not exactly one action."""

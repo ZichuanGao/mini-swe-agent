@@ -178,4 +178,4 @@ def test_agent_config_requires_templates():
 
     # AgentConfig should require all template fields now (Pydantic raises ValidationError)
     with pytest.raises(ValidationError, match="validation error"):
-        AgentConfig()
+        AgentConfig.model_validate({})

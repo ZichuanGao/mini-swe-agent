@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 import typer
+from textual.binding import Binding
 
 from minisweagent.run.utilities.inspector import TrajectoryInspector, main
 
@@ -16,10 +17,10 @@ def get_screen_text(app: TrajectoryInspector) -> str:
     def _append_visible_static_text(container):
         for static_widget in container.query("Static"):
             if static_widget.display:
-                if hasattr(static_widget, "content") and static_widget.content:  # type: ignore[attr-defined]
-                    text_parts.append(str(static_widget.content))  # type: ignore[attr-defined]
-                elif hasattr(static_widget, "renderable") and static_widget.renderable:  # type: ignore[attr-defined]
-                    text_parts.append(str(static_widget.renderable))  # type: ignore[attr-defined]
+                if hasattr(static_widget, "content") and static_widget.content:
+                    text_parts.append(str(static_widget.content))
+                elif hasattr(static_widget, "renderable") and static_widget.renderable:
+                    text_parts.append(str(static_widget.renderable))
 
     # Get all Static widgets in the main content container
     content_container = app.query_one("#content")
@@ -366,7 +367,7 @@ async def test_trajectory_inspector_quit_binding(temp_trajectory_files):
 
 def test_trajectory_inspector_binding_labels():
     """Test that binding labels use arrow symbols."""
-    bindings = {b.action: b.description for b in TrajectoryInspector.BINDINGS}
+    bindings = {b.action: b.description for b in Binding.make_bindings(TrajectoryInspector.BINDINGS)}
     assert bindings["scroll_down"] == "↓"
     assert bindings["scroll_up"] == "↑"
 

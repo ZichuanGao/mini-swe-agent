@@ -173,7 +173,7 @@ def process_instance(
                 },
             )
             logger.info(f"Saved trajectory to '{traj_path}'")
-        update_preds_file(output_dir / "preds.json", instance_id, model.config.model_name, result)
+        update_preds_file(output_dir / "preds.json", instance_id, model.config.model_name, result or "")
         progress_manager.on_instance_end(instance_id, exit_status)
 
 
@@ -219,11 +219,14 @@ def main(
     logger.info(f"Results will be saved to {output_path}")
     add_file_handler(output_path / "minisweagent.log")
 
-    from datasets import load_dataset
+    from datasets import Dataset, load_dataset
 
     dataset_path = DATASET_MAPPING.get(subset, subset)
     logger.info(f"Loading dataset {dataset_path}, split {split}...")
-    instances = list(load_dataset(dataset_path, split=split))
+    dataset = load_dataset(dataset_path, split=split)
+    if not isinstance(dataset, Dataset):
+        raise TypeError(f"Expected a single dataset for split {split}")
+    instances = dataset.to_list()
 
     instances = filter_instances(instances, filter_spec=filter_spec, slice_spec=slice_spec, shuffle=shuffle)
     if not redo_existing and (output_path / "preds.json").exists():

@@ -218,6 +218,7 @@ def test_docker_environment_custom_container_timeout(executable):
         assert result["returncode"] == 0
         assert "container is running" in result["output"]
         time.sleep(5)
+        assert env.container_id is not None
         with pytest.raises((subprocess.CalledProcessError, subprocess.TimeoutExpired)):
             # This command should fail because the container has stopped
             subprocess.run(

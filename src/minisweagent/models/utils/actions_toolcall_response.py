@@ -70,8 +70,7 @@ def parse_toolcall_actions_response(
     template_kwargs = template_kwargs or {}
     tool_calls = []
     for item in output:
-        item_type = item.get("type") if isinstance(item, dict) else getattr(item, "type", None)
-        if item_type == "function_call":
+        if _get(item, "type") == "function_call":
             tool_calls.append(
                 item.model_dump() if hasattr(item, "model_dump") else dict(item) if not isinstance(item, dict) else item
             )

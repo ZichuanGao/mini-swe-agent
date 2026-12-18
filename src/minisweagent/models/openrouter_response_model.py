@@ -1,17 +1,11 @@
-import json
 import logging
 import time
-
-import requests
 
 from minisweagent.exceptions import FormatError
 from minisweagent.models import GLOBAL_MODEL_STATS
 from minisweagent.models.openrouter_model import (
-    OpenRouterAPIError,
-    OpenRouterAuthenticationError,
     OpenRouterModel,
     OpenRouterModelConfig,
-    OpenRouterRateLimitError,
 )
 from minisweagent.models.utils.actions_toolcall_response import (
     BASH_TOOL_RESPONSE_API,
@@ -42,30 +36,13 @@ class OpenRouterResponseModel(OpenRouterModel):
         self._api_url = "https://openrouter.ai/api/v1/responses"
 
     def _query(self, messages: list[dict[str, str]], **kwargs):
-        headers = {
-            "Authorization": f"Bearer {self._api_key}",
-            "Content-Type": "application/json",
-        }
         payload = {
             "model": self.config.model_name,
             "input": messages,
             "tools": [BASH_TOOL_RESPONSE_API],
             **(self.config.model_kwargs | kwargs),
         }
-        try:
-            response = requests.post(self._api_url, headers=headers, data=json.dumps(payload), timeout=60)
-            response.raise_for_status()
-            return response.json()
-        except requests.exceptions.HTTPError as e:
-            if response.status_code == 401:
-                error_msg = "Authentication failed. You can permanently set your API key with `mini-extra config set OPENROUTER_API_KEY YOUR_KEY`."
-                raise OpenRouterAuthenticationError(error_msg) from e
-            elif response.status_code == 429:
-                raise OpenRouterRateLimitError("Rate limit exceeded") from e
-            else:
-                raise OpenRouterAPIError(f"HTTP {response.status_code}: {response.text}") from e
-        except requests.exceptions.RequestException as e:
-            raise OpenRouterAPIError(f"Request failed: {e}") from e
+        return self._post(payload)
 
     def _prepare_messages_for_api(self, messages: list[dict]) -> list[dict]:
         """Prepare messages for OpenRouter's stateless Responses API.
@@ -83,9 +60,9 @@ class OpenRouterResponseModel(OpenRouterModel):
         return result
 
     def query(self, messages: list[dict[str, str]], **kwargs) -> dict:
-        for attempt in retry(logger=logger, abort_exceptions=self.abort_exceptions):
-            with attempt:
-                response = self._query(self._prepare_messages_for_api(messages), **kwargs)
+        response = retry(logger=logger, abort_exceptions=self.abort_exceptions)(
+            lambda: self._query(self._prepare_messages_for_api(messages), **kwargs)
+        )
         cost_output = self._calculate_cost(response)
         GLOBAL_MODEL_STATS.add(cost_output["cost"])
         try:

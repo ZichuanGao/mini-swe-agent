@@ -71,11 +71,12 @@ def test_copy_submission_real_container(tmp_path, docker_env):
     assert dest.stat().st_size > 0
     with tarfile.open(dest, "r:gz") as tf:
         names = set(tf.getnames())
-        contents = {
-            n: tf.extractfile(n).read().decode()
-            for n in names
-            if tf.getmember(n).isfile()  # type: ignore[union-attr]
-        }
+        contents = {}
+        for member in tf.getmembers():
+            if member.isfile():
+                file = tf.extractfile(member)
+                assert file is not None
+                contents[member.name] = file.read().decode()
     assert "./file.txt" in names
     assert "./other.txt" in names
     assert contents["./file.txt"].strip() == "hello"

@@ -1,9 +1,10 @@
+from collections.abc import Mapping
 from typing import Any
 
 UNSET = object()
 
 
-def recursive_merge(*dictionaries: dict | None) -> dict:
+def recursive_merge(*dictionaries: Mapping[str, Any] | None) -> dict[str, Any]:
     """Merge multiple dictionaries recursively.
 
     Later dictionaries take precedence over earlier ones.

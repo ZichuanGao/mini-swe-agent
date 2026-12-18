@@ -2,12 +2,13 @@ import json
 import logging
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any, Literal
 
-import litellm
-from pydantic import BaseModel
+import litellm.cost_calculator
+from litellm.litellm_core_utils.streaming_handler import CustomStreamWrapper
+from pydantic import BaseModel, Field
 
 from minisweagent.exceptions import FormatError
 from minisweagent.models import GLOBAL_MODEL_STATS
@@ -33,7 +34,9 @@ class LitellmModelConfig(BaseModel):
     """Model registry for cost tracking and model metadata. See the local model guide (https://mini-swe-agent.com/latest/models/local_models/) for more details."""
     set_cache_control: Literal["default_end"] | None = None
     """Set explicit cache control markers, for example for Anthropic models"""
-    cost_tracking: Literal["default", "ignore_errors"] = os.getenv("MSWEA_COST_TRACKING", "default")
+    cost_tracking: Literal["default", "ignore_errors"] = Field(
+        default_factory=lambda: os.getenv("MSWEA_COST_TRACKING", "default"), validate_default=True
+    )
     """Cost tracking mode for this model. Can be "default" or "ignore_errors" (ignore errors/missing cost info)"""
     format_error_template: str = "{{ error }}"
     """Template used when the LM's output is not in the expected format."""
@@ -47,12 +50,13 @@ class LitellmModelConfig(BaseModel):
 
 
 class LitellmModel:
-    abort_exceptions: list[type[Exception]] = [
+    abort_exceptions: list[type[BaseException]] = [
         litellm.exceptions.UnsupportedParamsError,
         litellm.exceptions.NotFoundError,
         litellm.exceptions.PermissionDeniedError,
         litellm.exceptions.ContextWindowExceededError,
         litellm.exceptions.AuthenticationError,
+        TypeError,
         KeyboardInterrupt,
     ]
 
@@ -61,9 +65,9 @@ class LitellmModel:
         if self.config.litellm_model_registry and Path(self.config.litellm_model_registry).is_file():
             litellm.utils.register_model(json.loads(Path(self.config.litellm_model_registry).read_text()))
 
-    def _query(self, messages: list[dict[str, str]], **kwargs):
+    def _query(self, messages: list[dict[str, str]], **kwargs) -> BaseModel:
         try:
-            return litellm.completion(
+            response = litellm.completion(
                 model=self.config.model_name,
                 messages=messages,
                 tools=[BASH_TOOL],
@@ -72,6 +76,9 @@ class LitellmModel:
         except litellm.exceptions.AuthenticationError as e:
             e.message += " You can permanently set your API key with `mini-extra config set KEY VALUE`."
             raise e
+        if isinstance(response, (Coroutine, CustomStreamWrapper)):
+            raise TypeError("Expected a synchronous, non-streaming completion")
+        return response
 
     def _prepare_messages_for_api(self, messages: list[dict]) -> list[dict]:
         prepared = [{k: v for k, v in msg.items() if k != "extra"} for msg in messages]
@@ -79,9 +86,11 @@ class LitellmModel:
         return set_cache_control(prepared, mode=self.config.set_cache_control)
 
     def query(self, messages: list[dict[str, str]], **kwargs) -> dict:
-        for attempt in retry(logger=logger, abort_exceptions=self.abort_exceptions):
-            with attempt:
-                response = self._query(self._prepare_messages_for_api(messages), **kwargs)
+        response = retry(logger=logger, abort_exceptions=self.abort_exceptions)(
+            lambda: self._query(self._prepare_messages_for_api(messages), **kwargs)
+        )
+        if not (choices := getattr(response, "choices", None)):
+            raise ValueError("Expected a chat completion with choices")
         cost_output = self._calculate_cost(response)
         GLOBAL_MODEL_STATS.add(cost_output["cost"])
         # Note: all model.query() implementations must persist the response and cost on FormatError.
@@ -96,7 +105,7 @@ class LitellmModel:
                 # so the spec contract ("response MUST be persisted") holds unconditionally.
                 e.messages[0]["extra"]["response"] = repr(response)
             raise
-        message = response.choices[0].message.model_dump()
+        message = choices[0].message.model_dump()
         message["extra"] = {
             "actions": actions,
             "response": response.model_dump(),

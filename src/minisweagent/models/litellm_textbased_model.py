@@ -1,4 +1,8 @@
+from collections.abc import Coroutine
+
 import litellm
+from litellm.litellm_core_utils.streaming_handler import CustomStreamWrapper
+from litellm.types.utils import ModelResponse
 
 from minisweagent.models.litellm_model import LitellmModel, LitellmModelConfig
 from minisweagent.models.utils.actions_text import format_observation_messages, parse_regex_actions
@@ -19,14 +23,17 @@ class LitellmTextbasedModel(LitellmModel):
 
     def _query(self, messages: list[dict[str, str]], **kwargs):
         try:
-            return litellm.completion(
+            response = litellm.completion(
                 model=self.config.model_name, messages=messages, **(self.config.model_kwargs | kwargs)
             )
         except litellm.exceptions.AuthenticationError as e:
             e.message += " You can permanently set your API key with `mini-extra config set KEY VALUE`."
             raise e
+        if isinstance(response, (Coroutine, CustomStreamWrapper)):
+            raise TypeError("Expected a synchronous, non-streaming completion")
+        return response
 
-    def _parse_actions(self, response: dict) -> list[dict]:
+    def _parse_actions(self, response: ModelResponse) -> list[dict]:
         """Parse actions from the model response. Raises FormatError if not exactly one action."""
         content = response.choices[0].message.content or ""
         return parse_regex_actions(

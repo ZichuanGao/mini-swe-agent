@@ -12,6 +12,15 @@ import pytest
 from minisweagent.environments.local import LocalEnvironment, LocalEnvironmentConfig
 
 
+def test_template_vars_merge_environment_and_overrides() -> None:
+    env = LocalEnvironment(env={"FIRST": "one"})
+    assert env.get_template_vars().get("PATH") == os.environ.get("PATH")
+    variables = env.get_template_vars(PATH="custom", env={"SECOND": "two"})
+    assert variables["PATH"] == "custom"
+    assert variables["env"] == {"FIRST": "one", "SECOND": "two"}
+    assert env.config.env == {"FIRST": "one"}
+
+
 def test_local_environment_config_defaults():
     """Test that LocalEnvironmentConfig has correct default values."""
     config = LocalEnvironmentConfig()

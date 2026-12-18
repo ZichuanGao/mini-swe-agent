@@ -3,10 +3,10 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
-import litellm
-from pydantic import BaseModel
+import litellm.cost_calculator
+from pydantic import BaseModel, Field
 
 from minisweagent.exceptions import FormatError
 from minisweagent.models import GLOBAL_MODEL_STATS
@@ -17,6 +17,9 @@ from minisweagent.models.utils.actions_toolcall_response import (
     parse_toolcall_actions_response,
 )
 from minisweagent.models.utils.retry import retry
+
+if TYPE_CHECKING:
+    from portkey_ai._vendor.openai.types.responses import ResponseInputParam, ToolParam
 
 logger = logging.getLogger("portkey_response_model")
 
@@ -33,7 +36,9 @@ class PortkeyResponseAPIModelConfig(BaseModel):
     model_kwargs: dict[str, Any] = {}
     litellm_model_registry: Path | str | None = os.getenv("LITELLM_MODEL_REGISTRY_PATH")
     litellm_model_name_override: str = ""
-    cost_tracking: Literal["default", "ignore_errors"] = os.getenv("MSWEA_COST_TRACKING", "default")
+    cost_tracking: Literal["default", "ignore_errors"] = Field(
+        default_factory=lambda: os.getenv("MSWEA_COST_TRACKING", "default"), validate_default=True
+    )
     format_error_template: str = "{{ error }}"
     observation_template: str = (
         "{% if output.exception_info %}<exception>{{output.exception_info}}</exception>\n{% endif %}"
@@ -49,7 +54,7 @@ class PortkeyResponseAPIModel:
     the full conversation history. previous_response_id is not used.
     """
 
-    abort_exceptions: list[type[Exception]] = [KeyboardInterrupt, TypeError, ValueError]
+    abort_exceptions: list[type[BaseException]] = [KeyboardInterrupt, TypeError, ValueError]
 
     def __init__(self, **kwargs):
         self.config = PortkeyResponseAPIModelConfig(**kwargs)
@@ -65,7 +70,7 @@ class PortkeyResponseAPIModel:
             )
 
         virtual_key = os.getenv("PORTKEY_VIRTUAL_KEY")
-        client_kwargs = {"api_key": self._api_key}
+        client_kwargs: dict[str, Any] = {"api_key": self._api_key}
         if virtual_key:
             client_kwargs["virtual_key"] = virtual_key
 
@@ -74,8 +79,8 @@ class PortkeyResponseAPIModel:
     def _query(self, messages: list[dict[str, str]], **kwargs):
         return self.client.responses.create(
             model=self.config.model_name,
-            input=messages,
-            tools=[BASH_TOOL_RESPONSE_API],
+            input=cast("ResponseInputParam", messages),
+            tools=[cast("ToolParam", BASH_TOOL_RESPONSE_API)],
             **(self.config.model_kwargs | kwargs),
         )
 
@@ -94,9 +99,9 @@ class PortkeyResponseAPIModel:
         return result
 
     def query(self, messages: list[dict[str, str]], **kwargs) -> dict:
-        for attempt in retry(logger=logger, abort_exceptions=self.abort_exceptions):
-            with attempt:
-                response = self._query(self._prepare_messages_for_api(messages), **kwargs)
+        response = retry(logger=logger, abort_exceptions=self.abort_exceptions)(
+            lambda: self._query(self._prepare_messages_for_api(messages), **kwargs)
+        )
         cost_output = self._calculate_cost(response)
         GLOBAL_MODEL_STATS.add(cost_output["cost"])
         try:

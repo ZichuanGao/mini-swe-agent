@@ -1,26 +1,41 @@
 #!/usr/bin/env python3
 
 import json
-import sys
 from pathlib import Path
-from unittest.mock import patch
 
-from minisweagent.models.test_models import DeterministicModel
-from minisweagent.run.mini import DEFAULT_CONFIG_FILE, main
+from minisweagent import Environment
+from minisweagent.agents.default import DefaultAgent
+from minisweagent.environments.local import LocalEnvironment
+from minisweagent.models.test_models import DeterministicModel, make_output
+from minisweagent.models.utils.actions_text import parse_regex_actions
 
 
-def update_trajectory():
-    traj_path = Path(__file__).parent / "local.traj.json"
-    trajectory = json.loads(traj_path.read_text())
+def replay_trajectory(path: Path, env: Environment) -> None:
+    trajectory = json.loads(path.read_text())
+    outputs = []
+    for message in trajectory[2:]:
+        if message["role"] == "assistant":
+            content = message["content"]
+            actions = parse_regex_actions(
+                content, action_regex=r"```mswea_bash_command\s*\n(.*?)\n```", format_error_template="{{ error }}"
+            )
+            outputs.append(make_output(content, actions, cost=0))
+    agent = DefaultAgent(
+        DeterministicModel(outputs=outputs, cost_per_call=0),
+        env,
+        system_template="{{ prompt }}",
+        instance_template="{{ task }}",
+    )
+    if agent.run(trajectory[1]["content"], prompt=trajectory[0]["content"]).get("exit_status") != "Submitted":
+        raise RuntimeError("Trajectory replay did not submit a solution")
+    for original, replayed in zip(trajectory, agent.messages, strict=True):
+        original["content"] = replayed["content"]
+    path.write_text(json.dumps(trajectory, indent=2))
 
-    task = "Blah blah blah"
 
-    model_responses = [msg["content"] for msg in trajectory[2:] if msg["role"] == "assistant"]
-    print(f"Got {len(model_responses)} model responses")
+def update_trajectory() -> None:
+    replay_trajectory(Path(__file__).with_name("local.traj.json"), LocalEnvironment())
 
-    with patch("minisweagent.run.mini.get_model") as mock_get_model:
-        mock_get_model.return_value = DeterministicModel(outputs=model_responses)
-        main(model_name="tardis", config_spec=DEFAULT_CONFIG_FILE, output=traj_path, task=task, yolo=True, model_class=None)
 
 if __name__ == "__main__":
     update_trajectory()

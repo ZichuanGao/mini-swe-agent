@@ -3,10 +3,10 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypeGuard
 
-import litellm
-from pydantic import BaseModel
+import litellm.cost_calculator
+from pydantic import BaseModel, Field
 
 from minisweagent.exceptions import FormatError
 from minisweagent.models import GLOBAL_MODEL_STATS
@@ -20,6 +20,9 @@ from minisweagent.models.utils.cache_control import set_cache_control
 from minisweagent.models.utils.openai_multimodal import expand_multimodal_content
 from minisweagent.models.utils.retry import retry
 
+if TYPE_CHECKING:
+    from portkey_ai.api_resources.types.chat_complete_type import ChatCompletions
+
 logger = logging.getLogger("portkey_model")
 
 try:
@@ -28,6 +31,10 @@ except ImportError:
     raise ImportError(
         "The portkey-ai package is required to use PortkeyModel. Please install it with: pip install portkey-ai"
     )
+
+
+def _is_completion(response: object) -> TypeGuard["ChatCompletions"]:
+    return hasattr(response, "choices") and hasattr(response, "model_dump")
 
 
 class PortkeyModelConfig(BaseModel):
@@ -49,7 +56,9 @@ class PortkeyModelConfig(BaseModel):
     """
     set_cache_control: Literal["default_end"] | None = None
     """Set explicit cache control markers, for example for Anthropic models"""
-    cost_tracking: Literal["default", "ignore_errors"] = os.getenv("MSWEA_COST_TRACKING", "default")
+    cost_tracking: Literal["default", "ignore_errors"] = Field(
+        default_factory=lambda: os.getenv("MSWEA_COST_TRACKING", "default"), validate_default=True
+    )
     """Cost tracking mode for this model. Can be "default" or "ignore_errors" (ignore errors/missing cost info)"""
     format_error_template: str = "{{ error }}"
     """Template used when the LM's output is not in the expected format."""
@@ -63,7 +72,7 @@ class PortkeyModelConfig(BaseModel):
 
 
 class PortkeyModel:
-    abort_exceptions: list[type[Exception]] = [KeyboardInterrupt, TypeError, ValueError]
+    abort_exceptions: list[type[BaseException]] = [KeyboardInterrupt, TypeError, ValueError]
 
     def __init__(self, *, config_class: type = PortkeyModelConfig, **kwargs):
         self.config = config_class(**kwargs)
@@ -79,7 +88,7 @@ class PortkeyModel:
             )
 
         virtual_key = os.getenv("PORTKEY_VIRTUAL_KEY")
-        client_kwargs = {"api_key": self._api_key}
+        client_kwargs: dict[str, Any] = {"api_key": self._api_key}
         if virtual_key:
             client_kwargs["virtual_key"] = virtual_key
         elif self.config.provider:
@@ -102,9 +111,11 @@ class PortkeyModel:
         return set_cache_control(prepared, mode=self.config.set_cache_control)
 
     def query(self, messages: list[dict[str, str]], **kwargs) -> dict:
-        for attempt in retry(logger=logger, abort_exceptions=self.abort_exceptions):
-            with attempt:
-                response = self._query(self._prepare_messages_for_api(messages), **kwargs)
+        response = retry(logger=logger, abort_exceptions=self.abort_exceptions)(
+            lambda: self._query(self._prepare_messages_for_api(messages), **kwargs)
+        )
+        if not _is_completion(response) or not response.choices or response.choices[0].message is None:
+            raise ValueError("Expected a non-streaming Portkey completion with a message")
         cost_output = self._calculate_cost(response)
         GLOBAL_MODEL_STATS.add(cost_output["cost"])
         try:

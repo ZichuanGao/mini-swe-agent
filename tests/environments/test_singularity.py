@@ -7,6 +7,12 @@ import pytest
 from minisweagent.environments.singularity import SingularityEnvironment, SingularityEnvironmentConfig
 
 
+def test_invalid_sandbox_build_retries() -> None:
+    for retries in (0, -1):
+        with pytest.raises(ValueError, match="sandbox_build_retries must be positive"):
+            SingularityEnvironment(image="python:3.11", sandbox_build_retries=retries)
+
+
 def is_singularity_available():
     """Check if Singularity is available."""
     try:

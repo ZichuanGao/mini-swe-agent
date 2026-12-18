@@ -57,7 +57,7 @@ class RequestyRateLimitError(Exception):
 
 
 class RequestyModel:
-    abort_exceptions: list[type[Exception]] = [RequestyAuthenticationError, KeyboardInterrupt]
+    abort_exceptions: list[type[BaseException]] = [RequestyAuthenticationError, KeyboardInterrupt]
 
     def __init__(self, **kwargs):
         self.config = RequestyModelConfig(**kwargs)
@@ -79,11 +79,14 @@ class RequestyModel:
             **(self.config.model_kwargs | kwargs),
         }
 
+        response = None
         try:
             response = requests.post(self._api_url, headers=headers, data=json.dumps(payload), timeout=60)
             response.raise_for_status()
             return response.json()
         except requests.exceptions.HTTPError as e:
+            if response is None:
+                raise RequestyAPIError(f"Request failed: {e}") from e
             if response.status_code == 401:
                 error_msg = "Authentication failed. You can permanently set your API key with `mini-extra config set REQUESTY_API_KEY YOUR_KEY`."
                 raise RequestyAuthenticationError(error_msg) from e
@@ -100,9 +103,9 @@ class RequestyModel:
         return set_cache_control(prepared, mode=self.config.set_cache_control)
 
     def query(self, messages: list[dict[str, str]], **kwargs) -> dict:
-        for attempt in retry(logger=logger, abort_exceptions=self.abort_exceptions):
-            with attempt:
-                response = self._query(self._prepare_messages_for_api(messages), **kwargs)
+        response = retry(logger=logger, abort_exceptions=self.abort_exceptions)(
+            lambda: self._query(self._prepare_messages_for_api(messages), **kwargs)
+        )
         cost_output = self._calculate_cost(response)
         GLOBAL_MODEL_STATS.add(cost_output["cost"])
         try:

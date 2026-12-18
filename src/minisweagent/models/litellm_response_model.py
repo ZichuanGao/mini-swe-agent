@@ -1,8 +1,9 @@
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 
 import litellm
+from litellm.responses.streaming_iterator import BaseResponsesAPIStreamingIterator
 
 from minisweagent.exceptions import FormatError
 from minisweagent.models import GLOBAL_MODEL_STATS
@@ -39,7 +40,7 @@ class LitellmResponseModel(LitellmModel):
 
     def _query(self, messages: list[dict[str, str]], **kwargs):
         try:
-            return litellm.responses(
+            response = litellm.responses(
                 model=self.config.model_name,
                 input=messages,
                 tools=[BASH_TOOL_RESPONSE_API],
@@ -48,11 +49,14 @@ class LitellmResponseModel(LitellmModel):
         except litellm.exceptions.AuthenticationError as e:
             e.message += " You can permanently set your API key with `mini-extra config set KEY VALUE`."
             raise e
+        if isinstance(response, (Coroutine, BaseResponsesAPIStreamingIterator)):
+            raise TypeError("Expected a synchronous, non-streaming response")
+        return response
 
     def query(self, messages: list[dict[str, str]], **kwargs) -> dict:
-        for attempt in retry(logger=logger, abort_exceptions=self.abort_exceptions):
-            with attempt:
-                response = self._query(self._prepare_messages_for_api(messages), **kwargs)
+        response = retry(logger=logger, abort_exceptions=self.abort_exceptions)(
+            lambda: self._query(self._prepare_messages_for_api(messages), **kwargs)
+        )
         cost_output = self._calculate_cost(response)
         GLOBAL_MODEL_STATS.add(cost_output["cost"])
         try:

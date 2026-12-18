@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import typer
@@ -60,17 +61,21 @@ class BindingCommandProvider(Provider):
         "quit": "Quit the inspector",
     }
 
+    def _commands(self) -> Iterator[tuple[Binding, str]]:
+        for binding in self.app.BINDINGS:
+            if not isinstance(binding, Binding):
+                binding = Binding(binding[0], binding[1], binding[2] if len(binding) == 3 else "")
+            yield binding, self.COMMAND_DESCRIPTIONS.get(binding.action, binding.description)
+
     async def discover(self) -> Hits:
         app = self.app
-        for binding in app.BINDINGS:
-            desc = self.COMMAND_DESCRIPTIONS.get(binding.action, binding.description)
+        for binding, desc in self._commands():
             yield DiscoveryHit(desc, lambda b=binding: app.run_action(b.action))
 
     async def search(self, query: str) -> Hits:
         matcher = self.matcher(query)
         app = self.app
-        for binding in app.BINDINGS:
-            desc = self.COMMAND_DESCRIPTIONS.get(binding.action, binding.description)
+        for binding, desc in self._commands():
             score = matcher.match(desc)
             if score > 0:
                 yield Hit(score, matcher.highlight(desc), lambda b=binding: app.run_action(b.action))

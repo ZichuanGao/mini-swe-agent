@@ -58,13 +58,14 @@ def main(
     """Run on a single SWE-Bench instance."""
     dataset_path = DATASET_MAPPING.get(subset, subset)
     logger.info(f"Loading dataset from {dataset_path}, split {split}...")
-    instances = {
-        inst["instance_id"]: inst  # type: ignore
-        for inst in load_dataset(dataset_path, split=split)
-    }
+    instances = {}
+    for inst in load_dataset(dataset_path, split=split):
+        if not isinstance(inst, dict):
+            raise TypeError("Expected a SWE-bench instance dictionary")
+        instances[inst["instance_id"]] = inst
     if instance_spec.isnumeric():
         instance_spec = sorted(instances.keys())[int(instance_spec)]
-    instance: dict = instances[instance_spec]  # type: ignore
+    instance = instances[instance_spec]
 
     logger.info(f"Building agent config from specs: {config_spec}")
     configs = [get_config_from_spec(spec) for spec in config_spec]

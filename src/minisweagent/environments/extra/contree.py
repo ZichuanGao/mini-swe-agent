@@ -4,12 +4,13 @@ import platform
 import shlex
 from dataclasses import asdict, is_dataclass
 from numbers import Number
-from typing import Any, NotRequired, TypedDict
+from typing import Any
 
 from contree_sdk import ContreeSync
 from contree_sdk.config import ContreeConfig
 from contree_sdk.sdk.objects.image import ContreeImageSync
 from pydantic import BaseModel
+from typing_extensions import NotRequired, TypedDict
 
 from minisweagent import Environment
 from minisweagent.exceptions import Submitted
@@ -19,10 +20,10 @@ logger = logging.getLogger(__name__)
 
 
 class ContreeEnvironmentConfig(BaseModel):
-    contree_config: ContreeConfig | dict[str, Any]
+    contree_config: ContreeConfig
 
     image: str
-    image_tag: str = None
+    image_tag: str | None = None
     """If set, used to pull image by tag. If fails, then it imports by `image` and sets `image_tag` value to image tag"""
     cwd: str = "/"
     """Working directory in which to execute commands."""
@@ -60,9 +61,6 @@ class ContreeEnvironment(Environment):
         self.config: ContreeEnvironmentConfig = config_class(**kwargs)
         self.logger = logging.getLogger("minisweagent.environment")
 
-        if isinstance(self.config.contree_config, dict):
-            self.config = self.config.model_copy(update={"contree_config": ContreeConfig(**self.config.contree_config)})
-
         self.client = ContreeSync(config=self.config.contree_config)
         self.session = self._pull_image().session()
         if self.config.cwd_auto_create:
@@ -83,9 +81,9 @@ class ContreeEnvironment(Environment):
         shell_cmd = " ".join(self.config.interpreter)
         return f"{shell_cmd} {shlex.quote(command)}"
 
-    def execute(self, action: dict, cwd: str = "", *, timeout: int | None = None) -> ExecutionResult:
+    def execute(self, action: dict, cwd: str = "", *, timeout: int | None = None) -> dict[str, Any]:
         """Execute a command in the environment and return the raw output."""
-        command = action.get("command")
+        command = action.get("command", "")
 
         env = {k: v for k in self.config.forward_env if (v := os.getenv(k)) is not None}
         env.update(self.config.env)
@@ -98,8 +96,11 @@ class ContreeEnvironment(Environment):
                 disposable=False,
                 env=env or None,
             ).wait()
-            output = {
-                "output": self.session.stdout + self.session.stderr,
+            stdout, stderr = self.session.stdout or "", self.session.stderr or ""
+            if not isinstance(stdout, str) or not isinstance(stderr, str):
+                raise TypeError("Expected text output from ConTree")
+            output: ExecutionResult = {
+                "output": stdout + stderr,
                 "returncode": self.session.exit_code,
                 "exception_info": "",
             }
@@ -119,9 +120,9 @@ class ContreeEnvironment(Environment):
                 "extra": {"exception_type": type(e).__name__, "exception": str(e), **extras},
             }
         self._check_finished(output)
-        return output
+        return dict(output)
 
-    def _check_finished(self, output: dict):
+    def _check_finished(self, output: ExecutionResult):
         """Raises Submitted if the output indicates task completion."""
         lines = output.get("output", "").lstrip().splitlines(keepends=True)
         if lines and lines[0].strip() == "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT" and output["returncode"] == 0:
